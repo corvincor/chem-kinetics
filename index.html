@@ -1,0 +1,1168 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+    <meta charset="utf-8">
+    <title>C.4.3 – Хімічна Кінетика і Термодинаміка | WebXR</title>
+    <meta name="description" content="Інтерактивний WebXR додаток для вивчення хімічної кінетики та термодинаміки: енергетичні діаграми, рівновага, каталітичні цикли та ML-оптимізація.">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://unpkg.com/three@0.156.1/build/three.module.js",
+            "three/addons/": "https://unpkg.com/three@0.156.1/examples/jsm/"
+        }
+    }
+    </script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.10.0/dist/tf.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+
+    <style>
+        :root {
+            --bg-primary: #050814;
+            --bg-glass: rgba(8,15,40,0.88);
+            --accent-primary: #00d4ff;
+            --accent-secondary: #7b2fff;
+            --accent-energy: #ff6b35;
+            --accent-catalyst: #00ff9d;
+            --accent-equil: #ffcc00;
+            --text-primary: #e8f4fd;
+            --text-secondary: #8bb8d4;
+            --border: rgba(0,212,255,0.22);
+            --glow: 0 0 28px rgba(0,212,255,0.14);
+        }
+        *{box-sizing:border-box;margin:0;padding:0}
+        body{background:var(--bg-primary);color:var(--text-primary);font-family:'Inter',sans-serif;overflow:hidden}
+        #container{position:relative;width:100%;height:100vh}
+
+        /* ── HUD TOP ── */
+        #hud-top{
+            position:absolute;top:0;left:0;right:0;z-index:1000;
+            background:linear-gradient(180deg,rgba(5,8,20,.96) 0%,transparent 100%);
+            padding:12px 18px 28px;display:flex;align-items:center;justify-content:space-between;gap:10px
+        }
+        .app-title h1{font-size:14px;font-weight:700;letter-spacing:.05em;color:var(--accent-primary);line-height:1}
+        .app-title span{font-size:10px;color:var(--text-secondary);margin-top:2px;display:block}
+        .badges{display:flex;gap:7px;flex-wrap:wrap;justify-content:flex-end}
+        .badge{font-size:9px;font-weight:700;padding:3px 8px;border-radius:20px;letter-spacing:.07em;text-transform:uppercase}
+        .bxr{background:rgba(0,212,255,.13);border:1px solid rgba(0,212,255,.4);color:var(--accent-primary)}
+        .bml{background:rgba(123,47,255,.13);border:1px solid rgba(123,47,255,.4);color:#b47fff}
+        .bch{background:rgba(0,255,157,.1);border:1px solid rgba(0,255,157,.35);color:var(--accent-catalyst)}
+
+        /* ── GLASS CARD ── */
+        .gc{
+            background:var(--bg-glass);border:1px solid var(--border);border-radius:14px;
+            padding:13px;backdrop-filter:blur(18px);box-shadow:var(--glow)
+        }
+        .ch{font-size:10px;font-weight:700;color:var(--accent-primary);text-transform:uppercase;
+            letter-spacing:.1em;margin-bottom:9px;display:flex;align-items:center;gap:5px}
+
+        /* ── LEFT PANEL ── */
+        #pl{position:absolute;top:64px;left:13px;z-index:1000;width:228px;display:flex;flex-direction:column;gap:9px}
+
+        /* mode tabs */
+        .tabs{display:grid;grid-template-columns:1fr 1fr;gap:5px}
+        .tab{background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08);border-radius:8px;
+             padding:7px 5px;font-size:10px;font-weight:600;color:var(--text-secondary);cursor:pointer;
+             text-align:center;transition:.2s;font-family:Inter,sans-serif}
+        .tab:hover{border-color:var(--accent-primary);color:var(--accent-primary)}
+        .tab.active{background:rgba(0,212,255,.12);border-color:var(--accent-primary);
+                    color:var(--accent-primary);box-shadow:0 0 10px rgba(0,212,255,.2)}
+
+        /* sliders */
+        .pr{display:flex;flex-direction:column;gap:3px;margin-bottom:9px}
+        .pl-lbl{display:flex;justify-content:space-between;font-size:10px;color:var(--text-secondary)}
+        .pl-lbl span{color:var(--accent-primary);font-family:'JetBrains Mono',monospace;font-size:11px;font-weight:600}
+        input[type=range]{-webkit-appearance:none;width:100%;height:4px;border-radius:2px;
+                          background:rgba(255,255,255,.1);outline:none}
+        input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:13px;height:13px;
+            border-radius:50%;background:var(--accent-primary);cursor:pointer;box-shadow:0 0 7px rgba(0,212,255,.6)}
+        input[type=range].en::-webkit-slider-thumb{background:var(--accent-energy);box-shadow:0 0 7px rgba(255,107,53,.6)}
+        input[type=range].ct::-webkit-slider-thumb{background:var(--accent-catalyst);box-shadow:0 0 7px rgba(0,255,157,.6)}
+        select{width:100%;background:rgba(0,0,0,.45);border:1px solid var(--border);color:var(--text-primary);
+               border-radius:8px;padding:7px 8px;font-size:10px;font-family:Inter,sans-serif;outline:none;cursor:pointer}
+
+        /* ── RIGHT PANEL ── */
+        #pr{position:absolute;top:64px;right:13px;z-index:1000;width:218px;display:flex;flex-direction:column;gap:9px}
+
+        .rxeq{background:rgba(0,0,0,.4);border:1px solid rgba(255,204,0,.25);border-radius:8px;
+              padding:7px 10px;font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--accent-equil);
+              text-align:center;margin-bottom:6px}
+        .kg{display:grid;grid-template-columns:1fr 1fr;gap:5px}
+        .kc{background:rgba(0,0,0,.32);border-radius:8px;padding:6px;text-align:center}
+        .kc .v{font-size:15px;font-weight:700;font-family:'JetBrains Mono',monospace;color:var(--accent-primary);line-height:1}
+        .kc .l{font-size:8px;color:var(--text-secondary);margin-top:3px}
+
+        .fd{font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--accent-primary);
+            background:rgba(0,0,0,.4);border-radius:8px;padding:8px 10px;line-height:1.65;white-space:pre}
+        .fv{color:var(--accent-energy)} .fu{color:var(--text-secondary);font-size:9px}
+        #spont{font-size:10px;margin-top:5px;text-align:center}
+
+        /* ML */
+        .mlo{min-height:55px;background:rgba(123,47,255,.08);border:1px solid rgba(123,47,255,.25);
+             border-radius:8px;padding:8px 10px;font-size:10px;color:#c4a0ff;line-height:1.55;white-space:pre-wrap}
+        .mlpw{height:3px;background:rgba(255,255,255,.1);border-radius:2px;overflow:hidden;margin-top:7px}
+        .mlpb{height:100%;background:linear-gradient(90deg,var(--accent-secondary),var(--accent-primary));
+              border-radius:2px;width:0%;transition:width .25s ease}
+        .mlb{width:100%;margin-top:7px;padding:7px;background:linear-gradient(135deg,rgba(123,47,255,.3),rgba(0,212,255,.2));
+             border:1px solid rgba(123,47,255,.4);border-radius:8px;color:#c4a0ff;font-size:10px;font-weight:700;
+             cursor:pointer;font-family:Inter,sans-serif;transition:.2s}
+        .mlb:hover{background:linear-gradient(135deg,rgba(123,47,255,.5),rgba(0,212,255,.3))}
+
+        /* legend */
+        .lr{display:flex;align-items:center;gap:6px;font-size:9px;color:var(--text-secondary);margin-bottom:3px}
+        .ld{width:8px;height:8px;border-radius:50%;flex-shrink:0}
+
+        /* ── BOTTOM ── */
+        #pb{position:absolute;bottom:0;left:0;right:0;z-index:1000;
+            background:linear-gradient(0deg,rgba(5,8,20,.97) 0%,transparent 100%);
+            padding:18px 16px 14px;display:flex;align-items:center;justify-content:center;gap:10px}
+        .bp{padding:11px 26px;font-size:13px;font-weight:700;
+            background:linear-gradient(135deg,var(--accent-primary),var(--accent-secondary));
+            color:#fff;border:none;border-radius:50px;cursor:pointer;font-family:Inter,sans-serif;
+            box-shadow:0 4px 18px rgba(0,212,255,.35);transition:.3s;letter-spacing:.02em}
+        .bp:hover{transform:translateY(-2px);box-shadow:0 6px 26px rgba(0,212,255,.5)}
+        .bs{padding:9px 18px;font-size:11px;font-weight:600;background:rgba(255,255,255,.06);
+            color:var(--text-secondary);border:1px solid rgba(255,255,255,.12);border-radius:50px;
+            cursor:pointer;font-family:Inter,sans-serif;transition:.2s}
+        .bs:hover{background:rgba(255,255,255,.1);color:var(--text-primary)}
+        .bs.active{background:rgba(0,255,157,.12);border-color:rgba(0,255,157,.4);color:var(--accent-catalyst)}
+
+        /* energy canvas */
+        #ec{position:absolute;bottom:76px;left:50%;transform:translateX(-50%);z-index:900;opacity:.92}
+
+        /* toast */
+        #toast{position:absolute;top:66px;left:50%;transform:translateX(-50%);z-index:2000;
+               background:rgba(0,212,255,.14);border:1px solid rgba(0,212,255,.4);border-radius:10px;
+               padding:7px 16px;font-size:11px;font-weight:600;color:var(--accent-primary);
+               backdrop-filter:blur(10px);opacity:0;transition:opacity .3s;white-space:nowrap}
+        #toast.show{opacity:1}
+
+        /* ARButton must exist in DOM to be clickable — keep it invisible but not display:none */
+        #ARButton{
+            position:absolute!important;
+            opacity:0!important;
+            pointer-events:none!important;
+            width:1px!important;
+            height:1px!important;
+            overflow:hidden!important;
+        }
+        /* AR status overlay */
+        #ar-status{
+            display:none;
+            position:fixed;top:0;left:0;right:0;bottom:0;z-index:9999;
+            background:rgba(5,8,20,0.97);
+            flex-direction:column;align-items:center;justify-content:center;
+            gap:18px;padding:30px;text-align:center;
+        }
+        #ar-status.show{display:flex}
+        #ar-status h2{font-size:18px;color:#00d4ff;font-weight:700}
+        #ar-status p{font-size:13px;color:#8bb8d4;line-height:1.7;max-width:320px}
+        #ar-status code{background:rgba(0,212,255,0.12);border:1px solid rgba(0,212,255,0.3);
+            border-radius:6px;padding:6px 12px;font-family:'JetBrains Mono',monospace;
+            font-size:12px;color:#00d4ff;display:block;margin:4px 0;word-break:break-all}
+        #ar-status .ar-close{margin-top:8px;padding:10px 24px;border-radius:50px;
+            background:rgba(0,212,255,0.15);border:1px solid rgba(0,212,255,0.4);
+            color:#00d4ff;font-size:13px;font-weight:600;cursor:pointer;font-family:Inter,sans-serif}
+
+        @media(max-width:580px){
+            #pl{width:186px} #pr{width:178px}
+            .app-title h1{font-size:11px} .badges{display:none}
+        }
+    </style>
+</head>
+<body>
+<div id="container">
+
+<!-- TOP HUD -->
+<div id="hud-top">
+    <div class="app-title">
+        <h1>&#9879;&#65039; ХІМІЧНА КІНЕТИКА &amp; ТЕРМОДИНАМІКА</h1>
+        <span>C.4.3 &middot; WebXR &middot; ML-оптимізація &middot; Енергетика процесів</span>
+    </div>
+    <div class="badges">
+        <span class="badge bxr">WebXR</span>
+        <span class="badge bml">TF.js ML</span>
+        <span class="badge bch">Kinetics</span>
+    </div>
+</div>
+
+<!-- LEFT PANEL -->
+<div id="pl">
+    <div class="gc">
+        <div class="ch">&#128300; Режим візуалізації</div>
+        <div class="tabs">
+            <button class="tab active" id="tab-energy"   onclick="app.setMode('energy')">&#9889; Енергія</button>
+            <button class="tab"        id="tab-kinetics" onclick="app.setMode('kinetics')">&#128200; Кінетика</button>
+            <button class="tab"        id="tab-equil"    onclick="app.setMode('equilibrium')">&#9878; Рівновага</button>
+            <button class="tab"        id="tab-cat"      onclick="app.setMode('catalyst')">&#128260; Каталіз</button>
+        </div>
+    </div>
+
+    <div class="gc">
+        <div class="ch">&#127777; Параметри реакції</div>
+        <div class="pr">
+            <div class="pl-lbl">Температура <span id="vt">298</span>&nbsp;К</div>
+            <input type="range" id="sl-t" min="200" max="1000" value="298" oninput="app.updateParam('temp',this.value)">
+        </div>
+        <div class="pr">
+            <div class="pl-lbl">Ea (без кат.) <span id="ve">80</span>&nbsp;кДж/моль</div>
+            <input type="range" class="en" id="sl-e" min="20" max="200" value="80" oninput="app.updateParam('ea',this.value)">
+        </div>
+        <div class="pr">
+            <div class="pl-lbl">&#916;H реакції <span id="vd">-40</span>&nbsp;кДж/моль</div>
+            <input type="range" class="en" id="sl-d" min="-150" max="150" value="-40" oninput="app.updateParam('dh',this.value)">
+        </div>
+        <div class="pr">
+            <div class="pl-lbl">Концентрація [A] <span id="vc">1.0</span>&nbsp;М</div>
+            <input type="range" id="sl-c" min="1" max="100" value="50" oninput="app.updateParam('conc',this.value)">
+        </div>
+        <div class="pr">
+            <div class="pl-lbl">Каталізатор <span id="vca">0</span>%</div>
+            <input type="range" class="ct" id="sl-ca" min="0" max="100" value="0" oninput="app.updateParam('cat',this.value)">
+        </div>
+    </div>
+
+    <div class="gc">
+        <div class="ch">&#9879; Тип реакції</div>
+        <select id="rxn-sel" onchange="app.setReaction(this.value)">
+            <option value="decomp">A &#8594; B + C &nbsp;(розклад)</option>
+            <option value="synthesis">A + B &#8594; AB &nbsp;(синтез)</option>
+            <option value="exchange">AB + CD &#8594; AC + BD</option>
+            <option value="haber" selected>N&#8322; + 3H&#8322; &#8652; 2NH&#8323; (Хабер)</option>
+            <option value="combustion">CH&#8324; + 2O&#8322; &#8594; CO&#8322; + 2H&#8322;O</option>
+        </select>
+    </div>
+</div>
+
+<!-- RIGHT PANEL -->
+<div id="pr">
+    <div class="gc">
+        <div class="ch">&#128202; Кінетичні дані</div>
+        <div class="rxeq" id="rxeq">N&#8322; + 3H&#8322; &#8652; 2NH&#8323;</div>
+        <div class="kg">
+            <div class="kc"><div class="v" id="kd-k">—</div><div class="l">k (с&#8315;&#185;)</div></div>
+            <div class="kc"><div class="v" id="kd-t">—</div><div class="l">t&#189; (с)</div></div>
+            <div class="kc"><div class="v" id="kd-q">—</div><div class="l">K&#7497;&#7495;</div></div>
+            <div class="kc"><div class="v" id="kd-x">—</div><div class="l">Конв. %</div></div>
+        </div>
+    </div>
+
+    <div class="gc">
+        <div class="ch">&#128293; Термодинаміка</div>
+        <div class="fd">&#916;G&#176; = <span class="fv" id="td-g">—</span> <span class="fu">кДж/моль</span>
+&#916;S&#176; = <span class="fv" id="td-s">—</span> <span class="fu">Дж/(моль&#183;К)</span>
+&#916;H&#176; = <span class="fv" id="td-h">—</span> <span class="fu">кДж/моль</span>
+Ea  = <span class="fv" id="td-e">—</span> <span class="fu">кДж/моль</span></div>
+        <div id="spont" style="font-size:10px;margin-top:5px;text-align:center">—</div>
+    </div>
+
+    <div class="gc">
+        <div class="ch">&#129504; ML Оптимізація</div>
+        <div class="mlo" id="mlo">Натисніть «Навчити» для ML-оптимізації умов реакції...</div>
+        <div class="mlpw"><div class="mlpb" id="mlb"></div></div>
+        <button class="mlb" onclick="app.trainML()">&#9881;&#65039; Навчити модель</button>
+    </div>
+
+    <div class="gc">
+        <div class="ch">&#127912; Легенда</div>
+        <div class="lr"><div class="ld" style="background:#00d4ff"></div>Реагент A</div>
+        <div class="lr"><div class="ld" style="background:#ff6b35"></div>Активований комплекс [TS]</div>
+        <div class="lr"><div class="ld" style="background:#00ff9d"></div>Продукт / Каталізатор</div>
+        <div class="lr"><div class="ld" style="background:#ffcc00"></div>Рівноважний стан</div>
+        <div class="lr"><div class="ld" style="background:#b47fff"></div>ML-оптимум</div>
+    </div>
+</div>
+
+<!-- ENERGY CANVAS -->
+<canvas id="ec" width="490" height="182"></canvas>
+
+<!-- BOTTOM CONTROLS -->
+<div id="pb">
+    <button class="bs active" id="btn-anim" onclick="app.toggleAnim()">&#9654; Анімація</button>
+    <button class="bp"        id="btn-ar"   onclick="app.enterAR()">&#129253; Увійти до AR</button>
+    <button class="bs"        id="btn-pl"   onclick="app.doPlace()">&#128205; Розмістити</button>
+    <button class="bs"        id="btn-rst"  onclick="app.resetAll()">&#8635; Скинути</button>
+</div>
+
+<!-- TOAST -->
+<div id="toast"></div>
+</div><!-- /container -->
+
+<script type="module">
+import * as THREE from 'three';
+import { ARButton }      from 'three/addons/webxr/ARButton.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+/* ═══════════════════════════════════════════════════════════════
+   C.4.3  Chemical Kinetics & Thermodynamics  –  WebXR + TF.js
+   ═══════════════════════════════════════════════════════════════ */
+class ChemXR {
+    constructor() {
+        this.scene = null; this.camera = null; this.renderer = null; this.controls = null;
+        this.reticle = null; this.hitSrc = null; this.xrOn = false;
+        this.mode = 'energy';
+        this.playing = true;
+        this.time = 0;
+        this.params = { temp:298, ea:80, dh:-40, conc:1.0, cat:0 };
+        this.reaction = 'haber';
+        this.grp = {};
+        this.mlModel = null; this.mlReady = false;
+        this.particles = []; this.cycTrav = null;
+        this.placed = []; this.wantPlace = false;
+        this.REACTIONS = {
+            decomp:    { eq:'A → B + C',                dh:60,   ds:80,  ea:120 },
+            synthesis: { eq:'A + B → AB',               dh:-90,  ds:-60, ea:70  },
+            exchange:  { eq:'AB + CD → AC + BD',        dh:-20,  ds:10,  ea:55  },
+            haber:     { eq:'N₂ + 3H₂ ⇌ 2NH₃',         dh:-92,  ds:-199,ea:230 },
+            combustion:{ eq:'CH₄ + 2O₂ → CO₂ + 2H₂O', dh:-890, ds:-242,ea:130 },
+        };
+        this.ectx = null;
+        this._toast = null;
+    }
+
+    /* ════ INIT ════ */
+    async init() {
+        this.ectx = document.getElementById('ec').getContext('2d');
+
+        /* Scene */
+        this.scene = new THREE.Scene();
+        this.scene.background = new THREE.Color(0x050814);
+        this.scene.fog = new THREE.FogExp2(0x050814, 0.07);
+
+        /* Camera */
+        this.camera = new THREE.PerspectiveCamera(70, innerWidth/innerHeight, 0.01, 60);
+        this.camera.position.set(0, 1.6, 4);
+
+        /* Renderer */
+        this.renderer = new THREE.WebGLRenderer({ antialias:true, alpha:true });
+        this.renderer.setPixelRatio(devicePixelRatio);
+        this.renderer.setSize(innerWidth, innerHeight);
+        this.renderer.xr.enabled = true;
+        this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        this.renderer.toneMappingExposure = 1.15;
+        this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+        document.getElementById('container').appendChild(this.renderer.domElement);
+
+        /* OrbitControls */
+        this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+        this.controls.enableDamping = true; this.controls.dampingFactor = 0.07;
+        this.controls.minDistance = 1.2; this.controls.maxDistance = 14;
+        this.controls.target.set(0, 0.4, 0);
+
+        /* Lighting */
+        this.scene.add(new THREE.AmbientLight(0x1a2540, 0.7));
+        this.scene.add(new THREE.HemisphereLight(0x1a3060, 0x050814, 0.5));
+        const dl = new THREE.DirectionalLight(0x00d4ff, 1.1); dl.position.set(5,8,5); this.scene.add(dl);
+        const pl1 = new THREE.PointLight(0xff6b35, 2.5, 7); pl1.position.set(-3,2,0); this.scene.add(pl1);
+        const pl2 = new THREE.PointLight(0x00ff9d, 1.8, 6); pl2.position.set(3,2,0); this.scene.add(pl2);
+        const pl3 = new THREE.PointLight(0x7b2fff, 1.5, 5); pl3.position.set(0,3,-2); this.scene.add(pl3);
+
+        /* Grid */
+        this.scene.add(new THREE.GridHelper(22, 44, 0x112244, 0x0a1530));
+
+        /* XR reticle */
+        const rg = new THREE.RingGeometry(0.09,0.13,32); rg.rotateX(-Math.PI/2);
+        const rm = new THREE.MeshBasicMaterial({ color:0x00ff9d, side:THREE.DoubleSide });
+        this.reticle = new THREE.Mesh(rg, rm);
+        this.reticle.matrixAutoUpdate = false; this.reticle.visible = false;
+        this.scene.add(this.reticle);
+
+        /* Mode groups */
+        ['energy','kinetics','equilibrium','catalyst'].forEach(k => {
+            this.grp[k] = new THREE.Group();
+            this.scene.add(this.grp[k]);
+        });
+
+        /* AR Button */
+        const arb = ARButton.createButton(this.renderer, {
+            requiredFeatures:['hit-test'],
+            optionalFeatures:['dom-overlay'],
+            domOverlay:{ root:document.body }
+        });
+        document.body.appendChild(arb);
+        this.setupXR();
+
+        const ctrl = this.renderer.xr.getController(0);
+        ctrl.addEventListener('select', () => this.onXRTap());
+        this.scene.add(ctrl);
+
+        /* ML */
+        await this.buildML();
+
+        /* Render loop */
+        this.renderer.setAnimationLoop((ts, frame) => this.loop(ts, frame));
+
+        /* Initial build */
+        this.setReaction('haber');
+        this.setMode('energy');
+        this.updateUI();
+        this.drawChart();
+        this.toast('⚗️ Готово! Оберіть режим або увійдіть у AR');
+
+        window.addEventListener('resize', () => this.onResize());
+    }
+
+    /* ════ XR ════ */
+    setupXR() {
+        this.renderer.xr.addEventListener('sessionstart', async () => {
+            this.xrOn = true;
+            this.controls.enabled = false;
+            const sess = this.renderer.xr.getSession();
+            const vs = await sess.requestReferenceSpace('viewer');
+            this.hitSrc = await sess.requestHitTestSource({ space: vs });
+            this.toast('🥽 AR активно! Наведіть на поверхню та тапніть');
+        });
+        this.renderer.xr.addEventListener('sessionend', () => {
+            this.xrOn = false; this.controls.enabled = true;
+            this.hitSrc = null; this.reticle.visible = false;
+            this.toast('AR завершено');
+        });
+    }
+
+    async enterAR() {
+        // 1. Check secure context (HTTPS or localhost)
+        if (!window.isSecureContext) {
+            this.showARStatus(
+                '&#128274; Потрібен HTTPS',
+                'WebXR AR працює лише через <b>HTTPS</b> або <b>localhost</b>.<br><br>' +
+                'Файл відкрито як <code>file://</code> — це не підтримується.<br><br>' +
+                '<b>Як запустити:</b><br>' +
+                '1&#65039;&#8419; Встановіть: <code>npm install -g serve</code><br>' +
+                '2&#65039;&#8419; Запустіть: <code>serve -p 8080</code> у папці 4.3<br>' +
+                '3&#65039;&#8419; Відкрийте на телефоні: <code>http://IP-ПК:8080</code><br>' +
+                '4&#65039;&#8419; Або запустіть <code>start-ar.bat</code>'
+            );
+            return;
+        }
+
+        // 2. Check WebXR API availability
+        if (!navigator.xr) {
+            this.showARStatus(
+                '&#128241; WebXR недоступний',
+                'Ваш браузер не підтримує WebXR.<br><br>' +
+                '&#10003; Використовуйте <b>Chrome 79+</b> на Android<br>' +
+                '&#10003; Встановіть <b>Google Play Services for AR</b><br>' +
+                '&#10007; iOS Safari — не підтримує WebXR AR'
+            );
+            return;
+        }
+
+        // 3. Check if AR session is supported
+        let arSupported = false;
+        try { arSupported = await navigator.xr.isSessionSupported('immersive-ar'); }
+        catch(e) { arSupported = false; }
+
+        if (!arSupported) {
+            this.showARStatus(
+                '&#128241; AR не підтримується',
+                'Пристрій не підтримує immersive-ar.<br><br>' +
+                '<b>Перевірте:</b><br>' +
+                '&#10003; Android 8.0+ з ARCore<br>' +
+                '&#10003; Google Play Services for AR встановлено<br>' +
+                '&#10003; Chrome актуальної версії<br>' +
+                '&#10003; Файл відкрито через HTTPS (не file://)<br><br>' +
+                '&#128640; На десктопі — використовуйте 3D режим з OrbitControls'
+            );
+            return;
+        }
+
+        // 4. All checks passed — launch AR
+        const b = document.getElementById('ARButton');
+        if (b) {
+            b.click();
+        } else {
+            this.toast('⚠️ ARButton не знайдено, перезавантажте сторінку');
+        }
+    }
+
+    showARStatus(title, html) {
+        let ov = document.getElementById('ar-status');
+        if (!ov) {
+            ov = document.createElement('div');
+            ov.id = 'ar-status';
+            document.body.appendChild(ov);
+        }
+        ov.innerHTML =
+            `<h2>${title}</h2><p>${html}</p>` +
+            `<button class="ar-close" onclick="document.getElementById('ar-status').classList.remove('show')">&#10006; Закрити</button>`;
+        ov.classList.add('show');
+    }
+
+    onXRTap() {
+        if (this.reticle.visible) this.placeObj();
+    }
+
+    /* ════ ML ════ */
+    async buildML() {
+        const mlo = document.getElementById('mlo');
+        try {
+            // Try WebGL, fall back to cpu
+            try { await tf.setBackend('webgl'); await tf.ready(); }
+            catch(_) { await tf.setBackend('cpu'); await tf.ready(); }
+            const backend = tf.getBackend();
+
+            // Use .add() — compatible with ALL TF.js versions
+            this.mlModel = tf.sequential();
+            this.mlModel.add(tf.layers.dense({ inputShape:[4], units:24, activation:'relu' }));
+            this.mlModel.add(tf.layers.dense({ units:16, activation:'relu' }));
+            this.mlModel.add(tf.layers.dense({ units:1,  activation:'sigmoid' }));
+            this.mlModel.compile({ optimizer: tf.train.adam(0.01), loss: 'meanSquaredError' });
+
+            // Pre-warm WebGL shaders
+            const wx = tf.zeros([1, 4]);
+            this.mlModel.predict(wx).dispose();
+            wx.dispose();
+
+            const lbl = backend==='webgl' ? '🟢 GPU WebGL'
+                      : backend==='wasm'  ? '🟡 WASM'
+                      :                    '🔵 CPU';
+            mlo.innerHTML = `Бекенд: <b>${lbl}</b><br>Натисніть «Навчити»`;
+            console.log('[TF.js] backend:', backend);
+        } catch(e) {
+            console.error('ML init:', e);
+            mlo.innerHTML = '⚠️ ML: ' + e.message;
+            this.mlModel = null;
+        }
+    }
+
+    async trainML() {
+        if (!this.mlModel) { this.toast('⚠️ Перезавантажте сторінку (F5)'); return; }
+        const btn = document.querySelector('.mlb');
+        const mlo = document.getElementById('mlo');
+        const bar = document.getElementById('mlb');
+
+        btn.disabled = true;
+        btn.innerHTML = '⏳ Навчання...';
+        btn.removeAttribute('style');
+        mlo.removeAttribute('style');
+        bar.style.width = '0%';
+        bar.style.background = 'rgba(255,255,255,.1)';
+        mlo.innerHTML = '🔄 Генерація даних...';
+        await new Promise(r => setTimeout(r, 30));
+
+        const N = 80;
+        const t0 = performance.now();
+
+        // Build JS arrays first, then create tensors (NOT inside tf.tidy)
+        const xs = [], ys = [];
+        for (let i = 0; i < N; i++) {
+            const T   = 200 + Math.random() * 800;
+            const Ea  = 20  + Math.random() * 180;
+            const dH  = -150 + Math.random() * 300;
+            const cat = Math.random() * 100;
+            const dS  = -200 + Math.random() * 400;
+            const eac = Ea * (1 - cat / 150);
+            const k   = this.calcK(T, eac);
+            const keq = this.calcKeq(T, dH);
+            const dg  = this.calcDG(dH, T, dS);
+            const y   = (keq / (keq + 1)) * (dg < 0 ? 1 : 0.3) * Math.min(k * 1e-10, 1);
+            xs.push([T/1000, Ea/200, (dH+150)/300, cat/100]);
+            ys.push([Math.min(Math.max(y, 0), 1)]);
+        }
+        const xt = tf.tensor2d(xs);
+        const yt = tf.tensor2d(ys);
+
+        const EP = 8;
+        mlo.innerHTML = `🧠 Навчання... (${N} зр., ${EP} еп.)`;
+
+        await this.mlModel.fit(xt, yt, {
+            epochs: EP,
+            batchSize: 16,
+            shuffle: true,
+            callbacks: {
+                onEpochEnd: (ep, logs) => {
+                    bar.style.width = Math.round(((ep+1)/EP)*100) + '%';
+                    mlo.innerHTML = `🧠 Епоха ${ep+1}/${EP} &nbsp;·&nbsp; loss = ${logs.loss.toFixed(5)}`;
+                }
+            }
+        });
+
+        xt.dispose();
+        yt.dispose();
+
+        const elapsed = ((performance.now() - t0) / 1000).toFixed(2);
+        this.mlReady = true;
+        this.runMLOpt(elapsed);
+
+        bar.style.width = '100%';
+        bar.style.background = '#00ff9d';
+        mlo.style.border = '1px solid rgba(0,255,157,0.5)';
+        mlo.style.background = 'rgba(0,255,157,0.07)';
+        btn.disabled = false;
+        btn.innerHTML = '✅ Готово — перенавчити?';
+        btn.style.cssText = 'background:linear-gradient(135deg,rgba(0,255,157,.25),rgba(0,212,255,.2));border-color:rgba(0,255,157,.5);color:#00ff9d';
+    }
+
+    runMLOpt(elapsed = '?') {
+        if (!this.mlReady) return;
+        const { ea, dh } = this.params;
+        let bestY=-1, bestT=300, bestC=0;
+        for(let i=0;i<300;i++){
+            const T  = 200+Math.random()*800;
+            const C  = Math.random()*100;
+            const dS = -199;
+            const eac= ea*(1-C/150);
+            const k  = this.calcK(T,eac);
+            const keq= this.calcKeq(T,dh);
+            const dg = this.calcDG(dh,T,dS);
+            const y  = (keq/(keq+1))*(dg<0?1:0.3)*Math.min(k*1e-10,1);
+            if(y>bestY){ bestY=y; bestT=T; bestC=C; }
+        }
+        const inp = tf.tensor2d([[bestT/1000, ea/200, (dh+150)/300, bestC/100]]);
+        const pred= this.mlModel.predict(inp);
+        const pv  = pred.dataSync()[0]*100;
+        inp.dispose(); pred.dispose();
+        const mlo = document.getElementById('mlo');
+        mlo.innerHTML =
+            `<div style="font-size:22px;margin-bottom:6px">🎯</div>` +
+            `<b style="color:#00ff9d;font-size:12px">ОПТИМАЛЬНІ УМОВИ</b><br><br>` +
+            `🌡️ <b>T = ${Math.round(bestT)} К</b><br>` +
+            `🟢 <b>Кат = ${Math.round(bestC)}%</b><br>` +
+            `📊 <b>Вихід ≈ ${pv.toFixed(1)}%</b><br><br>` +
+            `<span style="font-size:9px;color:#8bb8d4">` +
+            `⏱ ${elapsed}с &nbsp;·&nbsp; ${tf.getBackend().toUpperCase()}</span><br>` +
+            `<span style="font-size:10px;color:#00ff9d">✔ ML завершено</span>`;
+        mlo.style.textAlign = 'center';
+    }
+
+    /* ════ THERMODYNAMICS & KINETICS ════ */
+    calcK(T, Ea)   { return 1e13 * Math.exp(-(Ea*1000)/(8.314*T)); }
+    calcKeq(T, dH) { return Math.exp(-(dH*1000)/(8.314*T)); }
+    calcDG(dH,T,dS){ return dH - T*dS/1000; }
+    eaCat()        { return this.params.ea*(1-this.params.cat/150); }
+
+    /* ════ UI UPDATE ════ */
+    updateUI() {
+        const { temp, ea, dh, conc, cat } = this.params;
+        const rxn = this.REACTIONS[this.reaction];
+        const dS  = rxn.ds;
+        const eac = this.eaCat();
+        const k   = this.calcK(temp, eac);
+        const keq = this.calcKeq(temp, dh);
+        const dg  = this.calcDG(dh, temp, dS);
+        const t12 = Math.LN2 / k;
+        const conv= (keq/(keq+1)*100).toFixed(1);
+
+        const fmt = (n,d=2) => {
+            if (!isFinite(n) || isNaN(n)) return '∞';
+            if (Math.abs(n)>1e9)  return n.toExponential(1);
+            if (Math.abs(n)<1e-6) return n.toExponential(1);
+            return n.toFixed(d);
+        };
+
+        document.getElementById('kd-k').textContent = fmt(k);
+        document.getElementById('kd-t').textContent = fmt(t12);
+        document.getElementById('kd-q').textContent = fmt(keq);
+        document.getElementById('kd-x').textContent = conv+'%';
+
+        document.getElementById('td-g').textContent = fmt(dg);
+        document.getElementById('td-s').textContent = fmt(dS,0);
+        document.getElementById('td-h').textContent = fmt(dh,0);
+        document.getElementById('td-e').textContent = fmt(eac,1);
+
+        const spEl = document.getElementById('spont');
+        if      (dg < -0.1) { spEl.textContent='✓ Мимовільна (ΔG < 0)'; spEl.style.color='#00ff9d'; }
+        else if (dg >  0.1) { spEl.textContent='✗ Немимовільна (ΔG > 0)'; spEl.style.color='#ff6b35'; }
+        else                { spEl.textContent='⚖ Рівновага (ΔG ≈ 0)'; spEl.style.color='#ffcc00'; }
+
+        document.getElementById('vt').textContent  = temp;
+        document.getElementById('ve').textContent  = fmt(ea,0);
+        document.getElementById('vd').textContent  = dh;
+        document.getElementById('vc').textContent  = fmt(conc,1);
+        document.getElementById('vca').textContent = cat;
+    }
+
+    /* ════ ENERGY CHART (2D canvas) ════ */
+    drawChart() {
+        const cv = document.getElementById('ec');
+        const ctx = this.ectx;
+        const W=cv.width, H=cv.height;
+        const { ea, dh, cat, temp } = this.params;
+        const eac = this.eaCat();
+
+        ctx.clearRect(0,0,W,H);
+        ctx.fillStyle='rgba(5,8,20,0.88)';
+        ctx.beginPath(); ctx.roundRect(0,0,W,H,12); ctx.fill();
+        ctx.strokeStyle='rgba(0,212,255,0.2)'; ctx.lineWidth=1;
+        ctx.beginPath(); ctx.roundRect(0,0,W,H,12); ctx.stroke();
+
+        const pad={l:48,r:18,t:18,b:32};
+        const cw=W-pad.l-pad.r, ch=H-pad.t-pad.b;
+
+        const maxE=Math.max(eac,ea)+12, minE=Math.min(dh,0)-12;
+        const rng=maxE-minE;
+        const ty=(e)=>pad.t+ch-(e-minE)/rng*ch;
+        const tx=(t)=>pad.l+t*cw;
+
+        /* grid */
+        ctx.strokeStyle='rgba(255,255,255,0.04)'; ctx.lineWidth=1;
+        for(let i=0;i<=4;i++){const y=pad.t+i*ch/4;ctx.beginPath();ctx.moveTo(pad.l,y);ctx.lineTo(W-pad.r,y);ctx.stroke();}
+
+        /* uncatalyzed ghost */
+        if(cat>0){
+            ctx.beginPath(); ctx.strokeStyle='rgba(120,150,180,0.35)'; ctx.lineWidth=1.5; ctx.setLineDash([4,4]);
+            this.tracePE(ctx,ea,dh,tx,ty,80); ctx.stroke(); ctx.setLineDash([]);
+        }
+
+        /* main PEC */
+        const grad=ctx.createLinearGradient(pad.l,0,W-pad.r,0);
+        grad.addColorStop(0,'#00d4ff'); grad.addColorStop(0.38,'#ff6b35'); grad.addColorStop(1,'#00ff9d');
+        ctx.beginPath(); ctx.strokeStyle=grad; ctx.lineWidth=2.5;
+        this.tracePE(ctx,eac,dh,tx,ty,80); ctx.stroke();
+
+        /* dashes */
+        ctx.strokeStyle='rgba(0,212,255,0.45)'; ctx.lineWidth=1; ctx.setLineDash([5,4]);
+        ctx.beginPath();ctx.moveTo(pad.l,ty(0));ctx.lineTo(tx(0.14),ty(0));ctx.stroke();
+        ctx.beginPath();ctx.moveTo(tx(0.87),ty(dh));ctx.lineTo(W-pad.r,ty(dh));ctx.stroke();
+        ctx.setLineDash([]);
+
+        /* labels */
+        ctx.fillStyle='rgba(0,212,255,0.9)';ctx.font='10px JetBrains Mono,monospace';
+        ctx.fillText('Ea='+Math.round(eac)+'кДж',tx(0.32),ty(eac)-6);
+        ctx.fillStyle='rgba(255,204,0,0.9)';
+        ctx.fillText('ΔH='+dh+'кДж',tx(0.72),ty(dh)-6);
+        ctx.fillStyle='rgba(180,127,255,0.9)';
+        ctx.fillText('T='+temp+'K',W-82,30);
+
+        /* axes */
+        ctx.fillStyle='rgba(136,184,212,0.65)';ctx.font='9px Inter,sans-serif';
+        ctx.fillText('E, кДж/моль',3,pad.t+12);
+        ctx.fillText('Координата реакції →',pad.l,H-5);
+        ctx.strokeStyle='rgba(136,184,212,0.25)';ctx.lineWidth=1;
+        ctx.beginPath();ctx.moveTo(pad.l,pad.t);ctx.lineTo(pad.l,H-pad.b);ctx.stroke();
+        ctx.beginPath();ctx.moveTo(pad.l,H-pad.b);ctx.lineTo(W-pad.r,H-pad.b);ctx.stroke();
+    }
+
+    tracePE(ctx, ea, dh, tx, ty, steps) {
+        for(let i=0;i<=steps;i++){
+            const t=i/steps;
+            const e=dh*t + ea*Math.exp(-Math.pow((t-0.38)*4,2));
+            if(i===0) ctx.moveTo(tx(t),ty(e)); else ctx.lineTo(tx(t),ty(e));
+        }
+    }
+
+    /* ════ 3D SCENES ════ */
+
+    /* ── Energy Diagram ── */
+    buildEnergy() {
+        const g=this.grp.energy; g.clear();
+        const eac=this.eaCat(), dh=this.params.dh;
+
+        this.addAxes(g);
+
+        /* PEC tube */
+        const pts=this.pecPoints(eac,dh,90);
+        const curve=new THREE.CatmullRomCurve3(pts);
+        const tube=new THREE.Mesh(
+            new THREE.TubeGeometry(curve,130,0.024,8,false),
+            new THREE.MeshPhongMaterial({ color:0x00d4ff, emissive:0x002244, shininess:90 })
+        );
+        g.add(tube);
+
+        /* Ghost uncatalyzed */
+        if(this.params.cat>0){
+            const ptsU=this.pecPoints(this.params.ea,dh,90);
+            const cU=new THREE.CatmullRomCurve3(ptsU);
+            g.add(new THREE.Mesh(
+                new THREE.TubeGeometry(cU,130,0.014,6,false),
+                new THREE.MeshPhongMaterial({ color:0x334455,transparent:true,opacity:0.4 })
+            ));
+        }
+
+        /* Marker spheres */
+        const sphG=new THREE.SphereGeometry(0.11,24,24);
+        const reactM=new THREE.Mesh(sphG, new THREE.MeshPhongMaterial({color:0x00d4ff,emissive:0x002233,shininess:120}));
+        reactM.position.copy(pts[0]); g.add(reactM);
+
+        const tsPt=pts[Math.floor(pts.length*0.38)];
+        const tsM=new THREE.Mesh(sphG, new THREE.MeshPhongMaterial({color:0xff6b35,emissive:0x440000,shininess:120}));
+        tsM.position.copy(tsPt); g.add(tsM);
+
+        const prodM=new THREE.Mesh(sphG, new THREE.MeshPhongMaterial({color:0x00ff9d,emissive:0x003322,shininess:120}));
+        prodM.position.copy(pts[pts.length-1]); g.add(prodM);
+
+        /* TS halo */
+        const halo=new THREE.Mesh(
+            new THREE.SphereGeometry(0.23,16,16),
+            new THREE.MeshPhongMaterial({color:0xff6b35,transparent:true,opacity:0.15,side:THREE.BackSide})
+        );
+        halo.position.copy(tsPt); halo.userData.isHalo=true; g.add(halo);
+
+        /* Travelling particle */
+        const trav=new THREE.Mesh(
+            new THREE.SphereGeometry(0.065,16,16),
+            new THREE.MeshPhongMaterial({color:0xffcc00,emissive:0x443300,shininess:160})
+        );
+        trav.userData.isTrav=true; trav.userData.curve=curve; trav.userData.t=0; g.add(trav);
+
+        /* labels */
+        g.add(this.sprite('Реагент', pts[0].clone().add(new THREE.Vector3(0,0.3,0))));
+        g.add(this.sprite('[TS]',    tsPt.clone().add(new THREE.Vector3(0,0.3,0))));
+        g.add(this.sprite('Продукт',pts[pts.length-1].clone().add(new THREE.Vector3(0,0.3,0))));
+    }
+
+    pecPoints(ea,dh,n=90) {
+        const pts=[];
+        for(let i=0;i<=n;i++){
+            const t=i/n, x=(t-0.5)*6;
+            const y=dh*t/80 + (ea/80)*Math.exp(-Math.pow((t-0.38)*4,2));
+            pts.push(new THREE.Vector3(x,y,0));
+        }
+        return pts;
+    }
+
+    /* ── Kinetics (molecule collisions) ── */
+    buildKinetics() {
+        const g=this.grp.kinetics; g.clear(); this.particles=[];
+        const { temp, conc, cat } = this.params;
+        const eac=this.eaCat();
+        const n=Math.min(Math.floor(conc*20)+5,55);
+
+        /* vessel */
+        const box=new THREE.BoxGeometry(5,3.2,4.2);
+        g.add(new THREE.Mesh(box,new THREE.MeshPhongMaterial({color:0x0a1530,transparent:true,opacity:0.1,side:THREE.BackSide})));
+        g.add(new THREE.LineSegments(new THREE.EdgesGeometry(box),
+            new THREE.LineBasicMaterial({color:0x00d4ff,transparent:true,opacity:0.25})));
+
+        /* molecules */
+        const cols=[0x00d4ff,0x7b2fff];
+        const speed0=0.018*Math.sqrt(temp/298);
+        for(let i=0;i<n;i++){
+            const c=cols[i%2];
+            const m=new THREE.Mesh(
+                new THREE.SphereGeometry(0.11,14,14),
+                new THREE.MeshPhongMaterial({color:c,emissive:new THREE.Color(c).multiplyScalar(0.25),shininess:120})
+            );
+            m.position.set((Math.random()-.5)*4.4,(Math.random()-.5)*2.8,(Math.random()-.5)*3.8);
+            const sp=speed0*(0.5+Math.random());
+            m.userData={ vel:new THREE.Vector3((Math.random()-.5)*sp,(Math.random()-.5)*sp,(Math.random()-.5)*sp),
+                         type:i%2, reacted:false };
+            g.add(m); this.particles.push(m);
+        }
+
+        /* Ea threshold plane */
+        const thresh=new THREE.Mesh(
+            new THREE.PlaneGeometry(5,0.02),
+            new THREE.MeshBasicMaterial({color:0xff6b35,transparent:true,opacity:0.5,side:THREE.DoubleSide})
+        );
+        thresh.position.y=eac/80-1.6; thresh.userData.isThr=true; g.add(thresh);
+    }
+
+    /* ── Equilibrium balance ── */
+    buildEquil() {
+        const g=this.grp.equilibrium; g.clear();
+        const keq=this.calcKeq(this.params.temp, this.params.dh);
+
+        /* beam */
+        const beam=new THREE.Mesh(
+            new THREE.BoxGeometry(5.2,0.06,0.18),
+            new THREE.MeshPhongMaterial({color:0x334466,shininess:70})
+        );
+        beam.userData.isBeam=true; g.add(beam);
+
+        /* pivot */
+        g.add(new THREE.Mesh(new THREE.ConeGeometry(0.09,0.32,8),
+            new THREE.MeshPhongMaterial({color:0xffcc00,emissive:0x443300,shininess:130})).position.set(0,-0.2,0) || (() => {
+            const c=new THREE.Mesh(new THREE.ConeGeometry(0.09,0.32,8),
+                new THREE.MeshPhongMaterial({color:0xffcc00,emissive:0x443300,shininess:130}));
+            c.position.set(0,-0.2,0); return c;
+        })());
+        // proper pivot
+        const piv=new THREE.Mesh(new THREE.ConeGeometry(0.09,0.32,8),
+            new THREE.MeshPhongMaterial({color:0xffcc00,emissive:0x443300,shininess:130}));
+        piv.position.set(0,-0.22,0); g.add(piv);
+
+        /* pans */
+        const panG=new THREE.CylinderGeometry(0.52,0.52,0.045,24);
+        const rPan=new THREE.Mesh(panG,new THREE.MeshPhongMaterial({color:0x00d4ff,shininess:90}));
+        rPan.position.set(-2.2,-0.55,0); rPan.userData.isPan='r'; g.add(rPan);
+        const pPan=new THREE.Mesh(panG,new THREE.MeshPhongMaterial({color:0x00ff9d,shininess:90}));
+        pPan.position.set(2.2,-0.55,0); pPan.userData.isPan='p'; g.add(pPan);
+
+        /* molecule piles */
+        const total=18;
+        const pf=Math.min(Math.max(keq/(keq+1),0.05),0.95);
+        const np=Math.round(pf*total), nr=total-np;
+        this.addPile(g,-2.2,0x00d4ff,nr);
+        this.addPile(g,2.2,0x00ff9d,np);
+
+        /* Keq ring */
+        const keqR=new THREE.Mesh(
+            new THREE.TorusGeometry(0.35,0.015,8,40),
+            new THREE.MeshBasicMaterial({color:0xffcc00,transparent:true,opacity:0.6})
+        );
+        keqR.position.set(0,0.9,0); keqR.userData.isKR=true; g.add(keqR);
+
+        g.add(this.sprite('Реагенти', new THREE.Vector3(-2.2,0.5,0)));
+        g.add(this.sprite('Продукти', new THREE.Vector3(2.2,0.5,0)));
+        g.add(this.sprite('K_eq='+this.calcKeq(this.params.temp,this.params.dh).toFixed(2),new THREE.Vector3(0,1.4,0)));
+    }
+
+    addPile(g,cx,color,n){
+        for(let i=0;i<n;i++){
+            const m=new THREE.Mesh(
+                new THREE.SphereGeometry(0.065,12,12),
+                new THREE.MeshPhongMaterial({color,emissive:new THREE.Color(color).multiplyScalar(0.2),shininess:110})
+            );
+            m.position.set(cx+(Math.random()-.5)*0.85,-0.42+Math.floor(i/5)*0.16+(Math.random()-.5)*0.04,(Math.random()-.5)*0.45);
+            g.add(m);
+        }
+    }
+
+    /* ── Catalyst cycle ── */
+    buildCatalyst() {
+        const g=this.grp.catalyst; g.clear(); this.cycTrav=null;
+
+        /* center */
+        const cat=new THREE.Mesh(new THREE.SphereGeometry(0.38,32,32),
+            new THREE.MeshPhongMaterial({color:0xffcc00,emissive:0x441100,shininess:160}));
+        cat.userData.isCat=true; g.add(cat);
+        g.add(new THREE.Mesh(new THREE.SphereGeometry(0.6,16,16),
+            new THREE.MeshPhongMaterial({color:0xffcc00,transparent:true,opacity:0.08,side:THREE.BackSide})));
+
+        /* orbital ring */
+        g.add(new THREE.Mesh(new THREE.TorusGeometry(1.85,0.013,8,80),
+            new THREE.MeshPhongMaterial({color:0x334466,transparent:true,opacity:0.45})));
+
+        /* nodes */
+        const NODES=['A + Cat','A–Cat','[TS]','B–Cat','B + Cat'];
+        const COLS=[0x00d4ff,0x3399ff,0xff6b35,0x00ff9d,0x00cc77];
+        NODES.forEach((lbl,i)=>{
+            const ang=i/NODES.length*Math.PI*2-Math.PI/2;
+            const R=1.85;
+            const pos=new THREE.Vector3(Math.cos(ang)*R,Math.sin(ang)*R,0);
+            const nd=new THREE.Mesh(new THREE.SphereGeometry(0.13,16,16),
+                new THREE.MeshPhongMaterial({color:COLS[i],emissive:new THREE.Color(COLS[i]).multiplyScalar(0.28),shininess:130}));
+            nd.position.copy(pos); g.add(nd);
+            const hl=new THREE.Mesh(new THREE.SphereGeometry(0.21,12,12),
+                new THREE.MeshPhongMaterial({color:COLS[i],transparent:true,opacity:0.1,side:THREE.BackSide}));
+            hl.position.copy(pos); g.add(hl);
+            g.add(this.sprite(lbl,pos.clone().multiplyScalar(1.38)));
+        });
+
+        /* arrows between nodes */
+        for(let i=0;i<NODES.length;i++){
+            const a1=i/NODES.length*Math.PI*2-Math.PI/2;
+            const a2=(i+1)/NODES.length*Math.PI*2-Math.PI/2;
+            const R=1.85;
+            const from=new THREE.Vector3(Math.cos(a1)*R,Math.sin(a1)*R,0);
+            const to=new THREE.Vector3(Math.cos(a2)*R,Math.sin(a2)*R,0);
+            const mid=from.clone().lerp(to,0.5);
+            const curve=new THREE.CatmullRomCurve3([from,mid,to]);
+            g.add(new THREE.Mesh(new THREE.TubeGeometry(curve,20,0.008,6,false),
+                new THREE.MeshBasicMaterial({color:0x334466,transparent:true,opacity:0.45})));
+        }
+
+        /* travelling particle */
+        const trav=new THREE.Mesh(new THREE.SphereGeometry(0.075,16,16),
+            new THREE.MeshPhongMaterial({color:0xffffff,emissive:0x333300,shininess:200}));
+        trav.userData.isCycTrav=true; trav.userData.t=0;
+        g.add(trav); this.cycTrav=trav;
+    }
+
+    /* ════ HELPER: AXES + SPRITE ════ */
+    addAxes(g){
+        const lm=(c)=>new THREE.LineBasicMaterial({color:c,transparent:true,opacity:0.3});
+        const ln=(pts,m)=>{const l=new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),m);g.add(l);};
+        ln([new THREE.Vector3(-3.2,-1.6,0),new THREE.Vector3(3.2,-1.6,0)],lm(0x224466));
+        ln([new THREE.Vector3(-3.2,-1.6,0),new THREE.Vector3(-3.2,1.4,0)],lm(0x224466));
+    }
+
+    sprite(text,pos){
+        const cv=document.createElement('canvas'); cv.width=140;cv.height=42;
+        const ctx=cv.getContext('2d');
+        ctx.fillStyle='rgba(0,18,36,0.88)';ctx.beginPath();ctx.roundRect(0,0,140,42,8);ctx.fill();
+        ctx.fillStyle='#00d4ff';ctx.font='bold 13px Inter,sans-serif';ctx.textAlign='center';ctx.fillText(text,70,27);
+        const s=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(cv),transparent:true}));
+        s.scale.set(0.52,0.165,1);s.position.copy(pos);return s;
+    }
+
+    /* ════ ANIMATION ════ */
+    animScene(t){
+        const { temp, cat } = this.params;
+        const eac=this.eaCat();
+
+        if(this.mode==='energy'){
+            this.grp.energy.children.forEach(o=>{
+                if(o.userData.isHalo){ o.material.opacity=0.1+0.09*Math.sin(t*3.2); }
+                if(o.userData.isTrav && o.userData.curve){
+                    const logK=Math.log10(this.calcK(temp,eac)+1);
+                    const spd=0.007+0.009*Math.min(logK/13,1);
+                    o.userData.t=(o.userData.t+spd)%1;
+                    o.position.copy(o.userData.curve.getPoint(o.userData.t));
+                }
+            });
+        }
+
+        if(this.mode==='kinetics'){
+            const bnd={x:2.2,y:1.6,z:2.1};
+            this.particles.forEach(p=>{
+                if(p.userData.reacted) return;
+                p.position.addScaledVector(p.userData.vel,1);
+                ['x','y','z'].forEach(ax=>{ if(Math.abs(p.position[ax])>bnd[ax]) p.userData.vel[ax]*=-1; });
+
+                this.particles.forEach(q=>{
+                    if(q===p||q.userData.reacted||p.userData.type===q.userData.type) return;
+                    if(p.position.distanceTo(q.position)<0.24){
+                        const thr=eac/200;
+                        const kin=temp/500;
+                        if(kin>thr && Math.random()<0.04){
+                            p.material.color.setHex(0xff6b35); q.material.color.setHex(0xff6b35);
+                            setTimeout(()=>{ p.material.color.setHex(0xffcc00); q.material.color.setHex(0x00ff9d);
+                                             p.userData.reacted=true; q.userData.reacted=true; },350);
+                        }
+                    }
+                });
+            });
+        }
+
+        if(this.mode==='equilibrium'){
+            const keq=this.calcKeq(this.params.temp,this.params.dh);
+            const target=Math.atan2(keq-1,keq+1)*0.42;
+            this.grp.equilibrium.children.forEach(o=>{
+                if(o.userData.isBeam){
+                    o.rotation.z=THREE.MathUtils.lerp(o.rotation.z,target+0.04*Math.sin(t*0.8),0.025);
+                }
+                if(o.userData.isKR){ o.rotation.z+=0.012; }
+            });
+        }
+
+        if(this.mode==='catalyst'){
+            const spd=0.007*(1+cat/80);
+            if(this.cycTrav){
+                this.cycTrav.userData.t=(this.cycTrav.userData.t+spd)%1;
+                const ang=this.cycTrav.userData.t*Math.PI*2-Math.PI/2;
+                this.cycTrav.position.set(Math.cos(ang)*1.85,Math.sin(ang)*1.85,0);
+                this.cycTrav.material.color.setHSL(this.cycTrav.userData.t,1,0.6);
+            }
+            this.grp.catalyst.children.forEach(o=>{
+                if(o.userData.isCat){ const s=1+0.11*Math.sin(t*2.8); o.scale.setScalar(s); }
+            });
+        }
+
+        /* auto-spin when controls disabled */
+        if(!this.xrOn && this.controls && !this.controls.enabled){
+            this.grp[this.mode] && (this.grp[this.mode].rotation.y+=0.004);
+        }
+        this.placed.forEach(o=>{ o.rotation.y+=0.008; });
+    }
+
+    /* ════ HIT TEST ════ */
+    updateHit(frame){
+        if(!this.hitSrc) return;
+        const res=frame.getHitTestResults(this.hitSrc);
+        if(res.length>0){
+            const pose=res[0].getPose(this.renderer.xr.getReferenceSpace());
+            if(pose){ this.reticle.visible=true; this.reticle.matrix.fromArray(pose.transform.matrix); }
+        } else { this.reticle.visible=false; }
+    }
+
+    /* ════ RENDER LOOP ════ */
+    loop(ts, frame){
+        if(this.playing) { this.time=ts/1000; this.animScene(this.time); }
+        if(frame && this.hitSrc) this.updateHit(frame);
+        if(!this.xrOn) this.controls.update();
+        this.renderer.render(this.scene, this.camera);
+    }
+
+    /* ════ PUBLIC ACTIONS ════ */
+    setMode(m){
+        this.mode=m;
+        Object.keys(this.grp).forEach(k=>this.grp[k].visible=(k===m));
+        const builds={energy:()=>this.buildEnergy(),kinetics:()=>this.buildKinetics(),
+                      equilibrium:()=>this.buildEquil(),catalyst:()=>this.buildCatalyst()};
+        builds[m] && builds[m]();
+
+        document.querySelectorAll('.tab').forEach(t=>t.classList.remove('active'));
+        const mp={energy:'tab-energy',kinetics:'tab-kinetics',equilibrium:'tab-equil',catalyst:'tab-cat'};
+        document.getElementById(mp[m])?.classList.add('active');
+
+        const nm={energy:'⚡ Енергетичні діаграми',kinetics:'📈 Молекулярна кінетика',
+                  equilibrium:'⚖️ Хімічна рівновага',catalyst:'🔄 Каталітичний цикл'};
+        this.toast(nm[m]);
+    }
+
+    updateParam(k,v){
+        if(k==='temp') this.params.temp=+v;
+        if(k==='ea')   this.params.ea=+v;
+        if(k==='dh')   this.params.dh=+v;
+        if(k==='conc') this.params.conc=+v/50;
+        if(k==='cat')  this.params.cat=+v;
+        this.updateUI(); this.drawChart();
+        this.setMode(this.mode);
+        if(this.mlReady) this.runMLOpt();
+    }
+
+    setReaction(key){
+        this.reaction=key;
+        const r=this.REACTIONS[key];
+        this.params.ea=r.ea; this.params.dh=r.dh;
+        document.getElementById('sl-e').value=r.ea;
+        document.getElementById('sl-d').value=r.dh;
+        document.getElementById('rxeq').textContent=r.eq;
+        this.updateUI(); this.drawChart(); this.setMode(this.mode);
+    }
+
+    toggleAnim(){
+        this.playing=!this.playing;
+        const b=document.getElementById('btn-anim');
+        b.textContent=this.playing?'⏸ Пауза':'▶ Анімація';
+        b.classList.toggle('active',this.playing);
+    }
+
+    doPlace(){
+        this.wantPlace=!this.wantPlace;
+        if(!this.xrOn){ this.placeObj(); this.wantPlace=false; }
+        document.getElementById('btn-pl').classList.toggle('active',this.wantPlace);
+        this.toast(this.wantPlace?'👆 Тапніть на поверхню в AR':'Режим розміщення вимкнено');
+    }
+
+    placeObj(){
+        const pos=this.reticle.visible
+            ? new THREE.Vector3().setFromMatrixPosition(this.reticle.matrix)
+            : new THREE.Vector3((Math.random()-.5)*2, 0, (Math.random()-.5)*2);
+        const clone=this.grp[this.mode].clone();
+        clone.scale.setScalar(0.13); clone.position.copy(pos);
+        this.scene.add(clone); this.placed.push(clone);
+        this.toast(`✅ Розміщено об'єктів: ${this.placed.length}`);
+        this.wantPlace=false; document.getElementById('btn-pl').classList.remove('active');
+    }
+
+    resetAll(){
+        this.placed.forEach(o=>this.scene.remove(o)); this.placed=[];
+        this.params={temp:298,ea:80,dh:-40,conc:1.0,cat:0};
+        ['sl-t','sl-e','sl-d','sl-c','sl-ca'].forEach((id,i)=>{
+            document.getElementById(id).value=[298,80,-40,50,0][i];
+        });
+        this.reaction='haber';
+        document.getElementById('rxn-sel').value='haber';
+        this.updateUI(); this.drawChart(); this.setMode('energy');
+        this.toast('↺ Скидання завершено');
+    }
+
+    onResize(){ this.camera.aspect=innerWidth/innerHeight; this.camera.updateProjectionMatrix(); this.renderer.setSize(innerWidth,innerHeight); }
+
+    toast(msg){
+        const el=document.getElementById('toast');
+        el.innerHTML=msg; el.classList.add('show');
+        clearTimeout(this._toast);
+        this._toast=setTimeout(()=>el.classList.remove('show'),3500);
+    }
+}
+
+/* ─── Bootstrap ─── */
+const app=new ChemXR();
+window.app=app;
+
+document.addEventListener('DOMContentLoaded',async()=>{
+    try{ await app.init(); }
+    catch(err){
+        console.error(err);
+        const t=document.getElementById('toast');
+        t.textContent='⚠ Помилка: '+err.message; t.classList.add('show');
+    }
+});
+</script>
+</body>
+</html>
